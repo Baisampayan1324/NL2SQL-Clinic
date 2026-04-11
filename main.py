@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sqlite3
 import uuid
@@ -34,6 +35,7 @@ class ChatRequest(BaseModel):
     """Incoming request body for the chat endpoint."""
 
     question: str = Field(description="Natural language question")
+    conversation_id: str | None = Field(default=None, description="Optional conversation ID for multi-turn context")
 
 
 class ChatResponse(BaseModel):
@@ -79,6 +81,7 @@ app.mount("/web", StaticFiles(directory="web"), name="web")
 
 CACHE_TTL_SECONDS = 300
 CHAT_CACHE: dict[str, tuple[float, "ChatResponse"]] = {}
+CONVERSATION_HISTORY: dict[str, list[dict[str, str]]] = {}
 
 
 @app.get("/")
@@ -268,6 +271,16 @@ async def chat(request: ChatRequest) -> ChatResponse:
     components: list[Any] = []
     runtime.registry.trace = QueryTrace()
     
+    # Generate or use provided conversation ID
+    conv_id = request.conversation_id or str(uuid.uuid4())
+    
+    # Build conversation context from history
+    history_context = ""
+    if conv_id in CONVERSATION_HISTORY and CONVERSATION_HISTORY[conv_id]:
+        history_context = "\n\nPrevious questions in this session:\n"
+        for prev in CONVERSATION_HISTORY[conv_id][-5:]:  # Last 5 exchanges
+            history_context += f"- Q: {prev['question']}\n  A: {prev['answer'][:100] if len(prev['answer']) > 100 else prev['answer']}...\n"
+    
     # Enrich the question with context to guide the agent toward SQL generation
     system_context = """You are a healthcare database expert. Database Schema:
     
@@ -292,13 +305,13 @@ When answering questions:
 4. Return SQL and results in your response
 5. Use ORDER BY and GROUP BY when appropriate"""
     
-    enriched_message = f"{system_context}\n\nQuestion: {question}"
+    enriched_message = f"{system_context}{history_context}\n\nQuestion: {question}"
     
     try:
         async for component in runtime.agent.send_message(
             request_context=resolved_context,
             message=enriched_message,
-            conversation_id=str(uuid.uuid4()),
+            conversation_id=conv_id,
         ):
             components.append(component)
     except Exception as exc:
@@ -366,6 +379,15 @@ When answering questions:
         chart_type=chart_type,
     )
 
+    # Store in conversation history
+    if conv_id not in CONVERSATION_HISTORY:
+        CONVERSATION_HISTORY[conv_id] = []
+    CONVERSATION_HISTORY[conv_id].append({
+        "question": question,
+        "answer": message,
+        "sql": trace.sql_query
+    })
+
     if response.row_count > 0 and not trace.error:
         _set_cached_response(question, response)
 
@@ -409,4 +431,4 @@ async def health() -> HealthResponse:
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", 8000)), reload=True)
