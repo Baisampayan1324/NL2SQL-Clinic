@@ -20,3 +20,5 @@ clinic.db
 # Local artifacts
 *.log
 *.tmp
+
+/.agent
