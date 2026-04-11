@@ -20,10 +20,7 @@ from vanna.core.user import RequestContext, User, UserResolver
 from vanna.integrations.local.agent_memory import DemoAgentMemory
 from vanna.integrations.sqlite import SqliteRunner
 from vanna.tools import RunSqlTool, VisualizeDataTool
-from vanna.tools.agent_memory import (
-    SaveQuestionToolArgsTool,
-    SearchSavedCorrectToolUsesTool,
-)
+from vanna.tools.agent_memory import SearchSavedCorrectToolUsesTool
 
 from seed_memory import seed_demo_agent_memory
 
@@ -178,11 +175,12 @@ async def build_clinic_runtime() -> ClinicRuntime:
     sqlite_runner = SqliteRunner(database_path=str(database_path))
     registry.register_local_tool(RunSqlTool(sql_runner=sqlite_runner), access_groups=["user"])
     registry.register_local_tool(VisualizeDataTool(), access_groups=["user"])
-    registry.register_local_tool(SaveQuestionToolArgsTool(), access_groups=["user"])
+    # SaveQuestionToolArgsTool removed — Groq generates malformed XML-style function calls
+    # when the tool schema is complex, causing HTTP 400. Memory is pre-seeded at startup.
     registry.register_local_tool(SearchSavedCorrectToolUsesTool(), access_groups=["user"])
 
     llm = OpenAILlmService(
-        model=os.getenv("GROQ_MODEL", "mixtral-8x7b-32768"),
+        model=os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile"),
         api_key=os.getenv("GROQ_API_KEY"),
         base_url="https://api.groq.com/openai/v1",
     )
